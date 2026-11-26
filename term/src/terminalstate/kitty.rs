@@ -786,6 +786,29 @@ impl TerminalState {
 
                 check_image_dimensions(width, height)?;
 
+                let bytes_per_pixel = match transmit.format {
+                    Some(KittyImageFormat::Rgb) => 3,
+                    _ => 4,
+                };
+                let expected = width as usize * height as usize * bytes_per_pixel;
+
+                // Only too little data is an error. Like kitty, ignore any
+                // excess: a client transmitting via a shared memory object
+                // without S= may hand over a segment that was rounded up
+                // past the image size, and then all of it is read.
+                anyhow::ensure!(
+                    data.len() >= expected,
+                    "transmit data len is {} but width*height*{} {}x{}x{} needs {}",
+                    data.len(),
+                    bytes_per_pixel,
+                    width,
+                    height,
+                    bytes_per_pixel,
+                    expected
+                );
+                let mut data = data;
+                data.truncate(expected);
+
                 let data = match transmit.format {
                     Some(KittyImageFormat::Rgb) => {
                         let img = DynamicImage::ImageRgb8(
@@ -797,15 +820,6 @@ impl TerminalState {
                     }
                     _ => data,
                 };
-
-                anyhow::ensure!(
-                    width * height * 4 == data.len() as u32,
-                    "transmit data len is {} but it doesn't match width*height*4 {}x{}x4 = {}",
-                    data.len(),
-                    width,
-                    height,
-                    width * height * 4
-                );
 
                 ImageDataType::new_single_frame(width, height, data)
             }

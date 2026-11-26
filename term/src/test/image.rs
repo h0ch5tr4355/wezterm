@@ -124,3 +124,55 @@ fn kitty_frame_edit_keeps_the_stored_hash_current() {
 
     assert_ne!(edited_hash, transmitted_hash);
 }
+
+/// The pixels of the first image on screen.
+fn first_image_pixels(term: &TestTerm) -> Vec<u8> {
+    match &*first_image(term).data() {
+        ImageDataType::Rgba8 { data, .. } => data.clone(),
+        other => panic!("expected Rgba8, got {:?}", other),
+    }
+}
+
+/// A client that transmits via a shared memory object without S= may hand
+/// over more bytes than the image needs (the segment was rounded up), and all
+/// of them are read. Like kitty, the excess is ignored rather than the image
+/// being refused.
+#[test]
+fn kitty_rgba_with_excess_data_is_accepted() {
+    let mut term = TestTerm::new(3, 10, 0);
+
+    // The 2x2 RGBA image from TINY_RGBA_BASE64, followed by 8 zero bytes.
+    term.advance_bytes(b"\x1b_Ga=T,t=d,f=32,s=2,v=2;AQID/wQFBv8HCAn/CgsM/wAAAAAAAAAA\x1b\\");
+
+    k9::assert_equal!(
+        first_image_pixels(&term),
+        vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+    );
+}
+
+/// The same for RGB, which is widened to RGBA after the excess is dropped.
+#[test]
+fn kitty_rgb_with_excess_data_is_accepted() {
+    let mut term = TestTerm::new(3, 10, 0);
+
+    // 2x2 RGB pixels 1..=12, followed by 6 zero bytes.
+    term.advance_bytes(b"\x1b_Ga=T,t=d,f=24,s=2,v=2;AQIDBAUGBwgJCgsMAAAAAAAA\x1b\\");
+
+    k9::assert_equal!(
+        first_image_pixels(&term),
+        vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+    );
+}
+
+/// Too little data is still refused.
+#[test]
+fn kitty_rgba_with_too_little_data_is_refused() {
+    let mut term = TestTerm::new(3, 10, 0);
+
+    // Only 3 of the 4 pixels of a 2x2 RGBA image.
+    term.advance_bytes(b"\x1b_Ga=T,t=d,f=32,s=2,v=2;AQID/wQFBv8HCAn/\x1b\\");
+
+    // The image is refused, so the cursor never moved.
+    term.advance_bytes(b"ok");
+    assert_visible_contents(&term, file!(), line!(), &["ok", "", ""]);
+}
