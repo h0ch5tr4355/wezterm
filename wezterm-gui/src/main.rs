@@ -489,7 +489,9 @@ async fn async_run_terminal_gui(
             trigger_and_log_gui_attached(MuxDomain(domain.domain_id())).await;
         }
     }
-    spawn_tab_in_domain_if_mux_is_empty(cmd, is_connecting, domain, opts.workspace).await
+    spawn_tab_in_domain_if_mux_is_empty(cmd, is_connecting, domain, opts.workspace).await?;
+    frontend::arm_pinned_workspace();
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -1256,22 +1258,27 @@ fn run() -> anyhow::Result<()> {
         SubCommand::BlockingStart(_) => unreachable!(),
         SubCommand::Ssh(ssh) => run_ssh(ssh),
         SubCommand::Serial(serial) => run_serial(config, serial),
-        SubCommand::Connect(connect) => run_terminal_gui(
-            StartCommand {
-                domain: Some(connect.domain_name.clone()),
-                class: connect.class,
-                workspace: connect.workspace,
-                position: connect.position,
-                prog: connect.prog,
-                new_tab: connect.new_tab,
-                always_new_process: true,
-                attach: true,
-                _cmd: false,
-                no_auto_connect: false,
-                cwd: None,
-            },
-            Some(connect.domain_name),
-        ),
+        SubCommand::Connect(connect) => {
+            if let Some(workspace) = &connect.workspace {
+                frontend::pin_workspace(workspace);
+            }
+            run_terminal_gui(
+                StartCommand {
+                    domain: Some(connect.domain_name.clone()),
+                    class: connect.class,
+                    workspace: connect.workspace,
+                    position: connect.position,
+                    prog: connect.prog,
+                    new_tab: connect.new_tab,
+                    always_new_process: true,
+                    attach: true,
+                    _cmd: false,
+                    no_auto_connect: false,
+                    cwd: None,
+                },
+                Some(connect.domain_name),
+            )
+        }
         SubCommand::LsFonts(cmd) => run_ls_fonts(config, &cmd),
         SubCommand::ShowKeys(cmd) => run_show_keys(config, &cmd),
     }

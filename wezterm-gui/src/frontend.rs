@@ -13,9 +13,58 @@ use promise::{Future, Promise};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use wezterm_term::{Alert, ClipboardSelection};
 use wezterm_toast_notification::*;
+
+/// Workspace named by `wezterm connect --workspace NAME`.
+/// A gui started that way shows just that workspace: once it has been
+/// populated and then becomes empty, the gui quits instead of switching
+/// to some other non-empty workspace from the remote mux (which would
+/// leave a second window attached to an unrelated session).
+struct PinnedWorkspace {
+    name: String,
+    armed: bool,
+}
+
+static PINNED_WORKSPACE: Mutex<Option<PinnedWorkspace>> = Mutex::new(None);
+
+/// Called before startup when `connect --workspace` was used
+pub fn pin_workspace(name: &str) {
+    PINNED_WORKSPACE.lock().unwrap().replace(PinnedWorkspace {
+        name: name.to_string(),
+        armed: false,
+    });
+}
+
+/// Called once the pinned workspace has been attached/spawned,
+/// so that the startup phase (where it is still empty) doesn't count
+pub fn arm_pinned_workspace() {
+    if let Some(pinned) = PINNED_WORKSPACE.lock().unwrap().as_mut() {
+        pinned.armed = true;
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum EmptyWorkspaceAction {
+    /// Not pinned: activate some other non-empty workspace
+    SwitchToOther,
+    /// Pinned, but still starting up: keep it active
+    Wait,
+    /// Pinned and populated before: quit the gui
+    Quit,
+}
+
+fn empty_workspace_action(
+    pinned: Option<&PinnedWorkspace>,
+    workspace: &str,
+) -> EmptyWorkspaceAction {
+    match pinned {
+        Some(p) if p.name == workspace && p.armed => EmptyWorkspaceAction::Quit,
+        Some(p) if p.name == workspace => EmptyWorkspaceAction::Wait,
+        _ => EmptyWorkspaceAction::SwitchToOther,
+    }
+}
 
 pub struct GuiFrontEnd {
     connection: Rc<Connection>,
@@ -369,11 +418,24 @@ impl GuiFrontEnd {
                 promise.ok(());
                 return promise.get_future().unwrap();
             }
-            for workspace in mux.iter_workspaces() {
-                if !mux.is_workspace_empty(&workspace) {
-                    mux.set_active_workspace_for_client(&self.client_id, &workspace);
-                    log::debug!("using {} instead, as it is not empty", workspace);
-                    break;
+            let action =
+                empty_workspace_action(PINNED_WORKSPACE.lock().unwrap().as_ref(), &workspace);
+            match action {
+                EmptyWorkspaceAction::Quit => {
+                    log::debug!("pinned workspace {workspace} is now empty, terminate gui");
+                    self.connection.terminate_message_loop();
+                    promise.ok(());
+                    return promise.get_future().unwrap();
+                }
+                EmptyWorkspaceAction::Wait => {}
+                EmptyWorkspaceAction::SwitchToOther => {
+                    for workspace in mux.iter_workspaces() {
+                        if !mux.is_workspace_empty(&workspace) {
+                            mux.set_active_workspace_for_client(&self.client_id, &workspace);
+                            log::debug!("using {} instead, as it is not empty", workspace);
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -563,4 +625,49 @@ pub fn try_new() -> Result<Rc<GuiFrontEnd>, Error> {
         .replace(config_subscription);
 
     Ok(front_end)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn pinned(name: &str, armed: bool) -> PinnedWorkspace {
+        PinnedWorkspace {
+            name: name.to_string(),
+            armed,
+        }
+    }
+
+    #[test]
+    fn unpinned_switches_to_other_workspace() {
+        assert_eq!(
+            empty_workspace_action(None, "default"),
+            EmptyWorkspaceAction::SwitchToOther
+        );
+    }
+
+    #[test]
+    fn pinned_waits_during_startup() {
+        assert_eq!(
+            empty_workspace_action(Some(&pinned("layout", false)), "layout"),
+            EmptyWorkspaceAction::Wait
+        );
+    }
+
+    #[test]
+    fn pinned_quits_once_emptied() {
+        assert_eq!(
+            empty_workspace_action(Some(&pinned("layout", true)), "layout"),
+            EmptyWorkspaceAction::Quit
+        );
+    }
+
+    #[test]
+    fn other_workspace_than_pinned_switches() {
+        // the user switched away from the pinned workspace by hand
+        assert_eq!(
+            empty_workspace_action(Some(&pinned("layout", true)), "other"),
+            EmptyWorkspaceAction::SwitchToOther
+        );
+    }
 }
