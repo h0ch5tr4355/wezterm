@@ -44,13 +44,11 @@ pub struct StatusLinkAnchor {
     pub height: f32,
     /// Index of the link in the tab bar state
     pub link: usize,
+    /// When the link was clicked; tells the clicks apart
     pub at: Instant,
 }
 
 impl StatusLinkAnchor {
-    /// A menu shown later than this after the click was not opened by it
-    const FRESH: Duration = Duration::from_secs(5);
-
     pub fn new(item: &UIItem, link: usize) -> Self {
         Self {
             x: item.x as f32,
@@ -61,9 +59,14 @@ impl StatusLinkAnchor {
             at: Instant::now(),
         }
     }
+}
 
-    pub fn is_fresh(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.at) < Self::FRESH
+/// The `open-uri` handler of the click made at `clicked_at` is done. A menu
+/// shown from now on was not opened by that click, so it must not hang
+/// underneath the link. The anchor of a later click is left alone.
+pub fn expire_anchor(anchor: &mut Option<StatusLinkAnchor>, clicked_at: Instant) {
+    if anchor.as_ref().map_or(false, |a| a.at == clicked_at) {
+        *anchor = None;
     }
 }
 
@@ -1560,10 +1563,22 @@ mod test {
     }
 
     #[test]
-    fn an_anchor_is_only_used_shortly_after_the_click() {
-        let a = anchor(0.);
-        assert!(a.is_fresh(a.at + Duration::from_secs(1)));
-        assert!(!a.is_fresh(a.at + Duration::from_secs(6)));
+    fn an_anchor_lasts_until_the_handler_of_its_click_is_done() {
+        let first = anchor(0.);
+        let mut current = Some(first.clone());
+        expire_anchor(&mut current, first.at);
+        assert_eq!(current, None);
+
+        // A later click took over while the first handler was still running
+        let later = StatusLinkAnchor {
+            at: first.at + Duration::from_millis(300),
+            ..anchor(50.)
+        };
+        let mut current = Some(later.clone());
+        expire_anchor(&mut current, first.at);
+        assert_eq!(current, Some(later.clone()));
+        expire_anchor(&mut current, later.at);
+        assert_eq!(current, None);
     }
 
     #[test]

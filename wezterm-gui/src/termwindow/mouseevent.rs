@@ -1,5 +1,5 @@
 use crate::tabbar::TabBarItem;
-use crate::termwindow::popupmenu::{PopupMenuModal, StatusLinkAnchor};
+use crate::termwindow::popupmenu::{expire_anchor, PopupMenuModal, StatusLinkAnchor};
 use crate::termwindow::{
     GuiWin, MouseCapture, OpenUriFallback, PositionedSplit, ScrollHit, TermWindowNotif, UIItem,
     UIItemType, TMB,
@@ -539,29 +539,35 @@ impl super::TermWindow {
                     self.do_new_tab_button_click(MousePress::Left);
                 }
                 TabBarItem::StatusLink(idx) => {
-                    // While an overlay (such as the menu a click opened) or a
-                    // modal is up, a second click would only stack another one.
-                    // The overlay of a double click's first press only appears
-                    // once the async open-uri handler ran, so skip the second
-                    // press of a streak as well.
+                    // A modal such as the command palette keeps the click from
+                    // the link. An overlay such as copy mode does not: what
+                    // the handler shows covers or replaces it, as it would
+                    // when shown by a key assignment. The menu of a double
+                    // click's first press only appears once the async
+                    // open-uri handler ran, so skip the second press of a
+                    // streak as well.
                     let repeated = self
                         .last_mouse_click
                         .as_ref()
                         .map_or(false, |c| c.streak > 1);
-                    let busy = repeated
-                        || self.get_modal().is_some()
-                        || self.get_active_pane_or_overlay().map(|p| p.pane_id())
-                            != self.get_active_pane_no_overlay().map(|p| p.pane_id());
+                    let busy = repeated || self.get_modal().is_some();
                     let link = self.tab_bar.status_link(idx).map(|l| l.uri().to_string());
                     // A popup menu shown by the handler opens underneath the link
                     self.status_link_anchor = match (&self.last_ui_item, busy) {
                         (Some(item), false) => Some(StatusLinkAnchor::new(item, idx)),
                         _ => None,
                     };
+                    let clicked_at = self.status_link_anchor.as_ref().map(|a| a.at);
                     if let (false, Some(uri), Some(pane)) =
                         (busy, link, self.get_active_pane_no_overlay())
                     {
-                        self.open_uri(&pane, uri, OpenUriFallback::WebOnly);
+                        let done: Box<dyn FnOnce(&mut super::TermWindow) + Send + Sync> =
+                            Box::new(move |term_window| {
+                                if let Some(at) = clicked_at {
+                                    expire_anchor(&mut term_window.status_link_anchor, at);
+                                }
+                            });
+                        self.open_uri_then(&pane, uri, OpenUriFallback::WebOnly, Some(done));
                     }
                 }
                 TabBarItem::None | TabBarItem::LeftStatus | TabBarItem::RightStatus => {

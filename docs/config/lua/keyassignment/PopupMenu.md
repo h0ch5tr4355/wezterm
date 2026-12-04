@@ -7,8 +7,9 @@ tags:
 
 {{since('nightly')}}
 
-Shows a drop-down menu drawn by the GUI. When a clickable part of the
-status bar was clicked just before (see
+Shows a drop-down menu drawn by the GUI. When the
+[open-uri](../window-events/open-uri.md) handler of a click on a clickable
+part of the status bar shows it (see
 [window:set_right_status](../window/set_right_status.md#clickable-parts)),
 the menu opens underneath that part, like a menu of the macOS menu bar;
 with [tab_bar_at_bottom](../config/tab_bar_at_bottom.md) it opens above
