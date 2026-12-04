@@ -10,7 +10,9 @@ tags:
 Shows a drop-down menu drawn by the GUI. When a clickable part of the
 status bar was clicked just before (see
 [window:set_right_status](../window/set_right_status.md#clickable-parts)),
-the menu opens underneath that part, like a menu of the macOS menu bar.
+the menu opens underneath that part, like a menu of the macOS menu bar;
+with [tab_bar_at_bottom](../config/tab_bar_at_bottom.md) it opens above
+that part instead.
 Otherwise it opens underneath the tab bar at the right edge of the window.
 
 The menu is used with the mouse (pointing highlights an item, a click
