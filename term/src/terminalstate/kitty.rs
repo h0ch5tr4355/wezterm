@@ -807,7 +807,13 @@ impl TerminalState {
                     expected
                 );
                 let mut data = data;
-                data.truncate(expected);
+                if data.len() > expected {
+                    log::debug!(
+                        "kitty image {width}x{height}: ignoring {} excess bytes",
+                        data.len() - expected
+                    );
+                    data.truncate(expected);
+                }
 
                 let data = match transmit.format {
                     Some(KittyImageFormat::Rgb) => {
