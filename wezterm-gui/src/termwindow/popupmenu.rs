@@ -167,6 +167,8 @@ const SEPARATOR_HEIGHT: f32 = 0.7;
 const BAR_CELLS: f32 = 12.;
 /// Distance from the window edges, in pixels
 const EDGE_GAP: f32 = 6.;
+/// Distance between the menu and the link it belongs to, in pixels
+const LINK_GAP: f32 = 2.;
 
 /// What a mouse event does while the menu is open
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,9 +278,26 @@ fn place(
 ) -> (f32, f32) {
     let max_x = (window_width - menu_width - EDGE_GAP).max(0.);
     match anchor {
-        Some(a) => (a.x.min(max_x).max(0.), (a.y + a.height).max(top) + 2.),
-        None => (max_x, top + 2.),
+        Some(a) => (a.x.min(max_x).max(0.), (a.y + a.height).max(top) + LINK_GAP),
+        None => (max_x, top + LINK_GAP),
     }
+}
+
+/// The rows the menu may use, as (first, end), and whether it opens upward.
+/// It hangs underneath its link. A link in a tab bar at the bottom of the
+/// window has no room there, so its menu stands on top of it instead.
+fn room(anchor: Option<&StatusLinkAnchor>, top: f32, bottom_limit: f32) -> (f32, f32, bool) {
+    match anchor {
+        Some(a) if a.y + a.height > bottom_limit => (top, a.y.min(bottom_limit).max(top), true),
+        Some(a) => ((a.y + a.height).max(top), bottom_limit, false),
+        None => (top, bottom_limit, false),
+    }
+}
+
+/// Top edge of a menu of `menu_height` that stands on a link whose top edge
+/// is at `link_top`, without leaving the window at `top`
+fn stand_on(link_top: f32, menu_height: f32, top: f32) -> f32 {
+    (link_top - LINK_GAP - menu_height).max(top)
 }
 
 /// How many entries from `top` fit into `available` pixels
@@ -997,11 +1016,8 @@ impl PopupMenuModal {
             .map(|(idx, e)| self.entry_height(idx, e, cell_height))
             .collect();
         let frame = 2. * (FRAME_PAD * cell_height + 1.);
-        let anchor_bottom = self
-            .anchor
-            .as_ref()
-            .map_or(top, |a| (a.y + a.height).max(top));
-        let available = (bottom_limit - anchor_bottom - EDGE_GAP - frame).max(cell_height);
+        let (room_top, room_end, upward) = room(self.anchor.as_ref(), top, bottom_limit);
+        let available = (room_end - room_top - EDGE_GAP - frame).max(cell_height);
 
         // When not everything fits, arrows above and below show that the
         // menu scrolls; they take space from the entries
@@ -1163,10 +1179,17 @@ impl PopupMenuModal {
                 .max(0.);
 
         let (x, y) = place(self.anchor.as_ref(), width, window_width, top);
-        let menu = term_window.compute_element(
-            &context(euclid::rect(x, y, width, bottom_limit - y)),
+        // A menu that opens upward is laid out at the top of its room and
+        // moved down onto its link once its height is known
+        let y = if upward { room_top } else { y };
+        let mut menu = term_window.compute_element(
+            &context(euclid::rect(x, y, width, room_end - y)),
             &build(Some(row_width)),
         )?;
+        if upward {
+            let dy = stand_on(room_end, menu.bounds.height(), top) - menu.bounds.min_y();
+            menu.translate(euclid::vec2(0., dy));
+        }
 
         let shadow_color = LinearRgba::with_components(0., 0., 0., 0.3);
         let shadow = Element::new(&font, ElementContent::Text(String::new()))
@@ -1518,6 +1541,22 @@ mod test {
             place(None, 300., 1000., 30.),
             (1000. - 300. - EDGE_GAP, 32.)
         );
+    }
+
+    #[test]
+    fn a_link_in_a_tab_bar_at_the_bottom_opens_its_menu_upward() {
+        // Tab bar at the top: the menu hangs underneath the link
+        assert_eq!(room(Some(&anchor(100.)), 30., 1000.), (30., 1000., false));
+        assert_eq!(room(None, 30., 1000.), (30., 1000., false));
+        // Tab bar at the bottom: no room underneath, so it stands on the link
+        let low = StatusLinkAnchor {
+            y: 970.,
+            ..anchor(100.)
+        };
+        assert_eq!(room(Some(&low), 0., 970.), (0., 970., true));
+        assert_eq!(stand_on(970., 200., 0.), 970. - LINK_GAP - 200.);
+        // Taller than its room: it stays inside the window
+        assert_eq!(stand_on(100., 200., 0.), 0.);
     }
 
     #[test]
