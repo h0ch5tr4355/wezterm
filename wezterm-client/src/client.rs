@@ -553,6 +553,9 @@ fn spawn_proxy(
     // The protocol exchanges many small PDUs; don't let Nagle delay them
     ours.set_nodelay(true)?;
     relay.set_nodelay(true)?;
+    // Before the spawn: failing after it would leave the command running
+    let mut from_client = relay.try_clone()?;
+    let mut to_client = relay;
 
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::piped());
@@ -568,8 +571,6 @@ fn spawn_proxy(
 
     let mut child_stdin = child.stdin.take().expect("stdin is piped");
     let mut child_stdout = child.stdout.take().expect("stdout is piped");
-    let mut from_client = relay.try_clone()?;
-    let mut to_client = relay;
 
     // Ends when the client closes the connection; dropping child_stdin
     // then lets the command see EOF and exit
