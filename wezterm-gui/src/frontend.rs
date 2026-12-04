@@ -22,6 +22,8 @@ use wezterm_toast_notification::*;
 /// populated and then becomes empty, the gui quits instead of switching
 /// to some other non-empty workspace from the remote mux (which would
 /// leave a second window attached to an unrelated session).
+/// The exception is a workspace with panes that would not survive the
+/// gui: rather than killing those, the gui switches to that workspace.
 struct PinnedWorkspace {
     name: String,
     armed: bool,
@@ -53,17 +55,49 @@ enum EmptyWorkspaceAction {
     Wait,
     /// Pinned and populated before: quit the gui
     Quit,
+    /// Pinned and populated before, but quitting would kill panes of
+    /// this other workspace: activate it instead
+    SwitchTo(String),
 }
 
+/// `dies_with_gui` names a workspace with panes that quitting would kill
 fn empty_workspace_action(
     pinned: Option<&PinnedWorkspace>,
     workspace: &str,
+    dies_with_gui: impl FnOnce() -> Option<String>,
 ) -> EmptyWorkspaceAction {
     match pinned {
-        Some(p) if p.name == workspace && p.armed => EmptyWorkspaceAction::Quit,
+        Some(p) if p.name == workspace && p.armed => match dies_with_gui() {
+            Some(other) => EmptyWorkspaceAction::SwitchTo(other),
+            None => EmptyWorkspaceAction::Quit,
+        },
         Some(p) if p.name == workspace => EmptyWorkspaceAction::Wait,
         _ => EmptyWorkspaceAction::SwitchToOther,
     }
+}
+
+/// A workspace other than `workspace` that has a pane whose domain lives in
+/// this process and cannot be detached (local, ssh, ...): such a pane goes
+/// away together with the gui. Panes of a mux domain carry on in the server.
+fn workspace_dying_with_gui(mux: &Mux, workspace: &str) -> Option<String> {
+    mux.iter_workspaces().into_iter().find(|other| {
+        other != workspace
+            && mux
+                .iter_windows_in_workspace(other)
+                .into_iter()
+                .any(|window_id| {
+                    let tabs: Vec<_> = match mux.get_window(window_id) {
+                        Some(window) => window.iter_tabs().cloned().collect(),
+                        None => return false,
+                    };
+                    tabs.iter().any(|tab| {
+                        tab.iter_panes_ignoring_zoom().into_iter().any(|p| {
+                            mux.get_domain(p.pane.domain_id())
+                                .map_or(false, |domain| !domain.detachable())
+                        })
+                    })
+                })
+    })
 }
 
 pub struct GuiFrontEnd {
@@ -418,14 +452,24 @@ impl GuiFrontEnd {
                 promise.ok(());
                 return promise.get_future().unwrap();
             }
-            let action =
-                empty_workspace_action(PINNED_WORKSPACE.lock().unwrap().as_ref(), &workspace);
+            let action = empty_workspace_action(
+                PINNED_WORKSPACE.lock().unwrap().as_ref(),
+                &workspace,
+                || workspace_dying_with_gui(&mux, &workspace),
+            );
             match action {
                 EmptyWorkspaceAction::Quit => {
                     log::debug!("pinned workspace {workspace} is now empty, terminate gui");
                     self.connection.terminate_message_loop();
                     promise.ok(());
                     return promise.get_future().unwrap();
+                }
+                EmptyWorkspaceAction::SwitchTo(other) => {
+                    log::debug!(
+                        "pinned workspace {workspace} is now empty, but quitting \
+                         would kill panes in {other}: using that instead"
+                    );
+                    mux.set_active_workspace_for_client(&self.client_id, &other);
                 }
                 EmptyWorkspaceAction::Wait => {}
                 EmptyWorkspaceAction::SwitchToOther => {
@@ -638,10 +682,15 @@ mod test {
         }
     }
 
+    /// Only an imminent quit has to look at the panes of other workspaces
+    fn not_asked() -> Option<String> {
+        panic!("must not look for panes that would die");
+    }
+
     #[test]
     fn unpinned_switches_to_other_workspace() {
         assert_eq!(
-            empty_workspace_action(None, "default"),
+            empty_workspace_action(None, "default", not_asked),
             EmptyWorkspaceAction::SwitchToOther
         );
     }
@@ -649,7 +698,7 @@ mod test {
     #[test]
     fn pinned_waits_during_startup() {
         assert_eq!(
-            empty_workspace_action(Some(&pinned("layout", false)), "layout"),
+            empty_workspace_action(Some(&pinned("layout", false)), "layout", not_asked),
             EmptyWorkspaceAction::Wait
         );
     }
@@ -657,8 +706,18 @@ mod test {
     #[test]
     fn pinned_quits_once_emptied() {
         assert_eq!(
-            empty_workspace_action(Some(&pinned("layout", true)), "layout"),
+            empty_workspace_action(Some(&pinned("layout", true)), "layout", || None),
             EmptyWorkspaceAction::Quit
+        );
+    }
+
+    #[test]
+    fn pinned_keeps_running_for_panes_that_would_die() {
+        assert_eq!(
+            empty_workspace_action(Some(&pinned("layout", true)), "layout", || Some(
+                "scratch".to_string()
+            )),
+            EmptyWorkspaceAction::SwitchTo("scratch".to_string())
         );
     }
 
@@ -666,7 +725,7 @@ mod test {
     fn other_workspace_than_pinned_switches() {
         // the user switched away from the pinned workspace by hand
         assert_eq!(
-            empty_workspace_action(Some(&pinned("layout", true)), "other"),
+            empty_workspace_action(Some(&pinned("layout", true)), "other", not_asked),
             EmptyWorkspaceAction::SwitchToOther
         );
     }
