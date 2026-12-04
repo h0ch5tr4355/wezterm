@@ -23,10 +23,18 @@ use wezterm_toast_notification::*;
 /// to some other non-empty workspace from the remote mux (which would
 /// leave a second window attached to an unrelated session).
 /// The exception is a workspace with panes that would not survive the
-/// gui: rather than killing those, the gui switches to that workspace.
+/// gui: rather than killing those, the gui switches to that workspace
+/// and is pinned to it from then on, so that it quits once it is empty.
 struct PinnedWorkspace {
     name: String,
     armed: bool,
+}
+
+impl PinnedWorkspace {
+    /// The gui moved on to `workspace` to keep its panes alive
+    fn follow(&mut self, workspace: &str) {
+        self.name = workspace.to_string();
+    }
 }
 
 static PINNED_WORKSPACE: Mutex<Option<PinnedWorkspace>> = Mutex::new(None);
@@ -469,6 +477,11 @@ impl GuiFrontEnd {
                         "pinned workspace {workspace} is now empty, but quitting \
                          would kill panes in {other}: using that instead"
                     );
+                    // Otherwise the gui would end up in an unrelated
+                    // session once those panes are closed as well
+                    if let Some(pinned) = PINNED_WORKSPACE.lock().unwrap().as_mut() {
+                        pinned.follow(&other);
+                    }
                     mux.set_active_workspace_for_client(&self.client_id, &other);
                 }
                 EmptyWorkspaceAction::Wait => {}
@@ -718,6 +731,17 @@ mod test {
                 "scratch".to_string()
             )),
             EmptyWorkspaceAction::SwitchTo("scratch".to_string())
+        );
+    }
+
+    #[test]
+    fn pinned_quits_once_the_panes_it_stayed_for_are_gone() {
+        let mut p = pinned("layout", true);
+        p.follow("scratch");
+        // SwitchToOther would attach the gui to an unrelated session
+        assert_eq!(
+            empty_workspace_action(Some(&p), "scratch", || None),
+            EmptyWorkspaceAction::Quit
         );
     }
 
