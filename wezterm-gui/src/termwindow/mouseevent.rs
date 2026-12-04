@@ -1,5 +1,5 @@
 use crate::tabbar::TabBarItem;
-use crate::termwindow::popupmenu::{PopupMenuModal, StatusLinkAnchor};
+use crate::termwindow::popupmenu::{expire_anchor, PopupMenuModal, StatusLinkAnchor};
 use crate::termwindow::{
     GuiWin, MouseCapture, OpenUriFallback, PositionedSplit, ScrollHit, TermWindowNotif, UIItem,
     UIItemType, TMB,
@@ -558,10 +558,17 @@ impl super::TermWindow {
                         (Some(item), false) => Some(StatusLinkAnchor::new(item, idx)),
                         _ => None,
                     };
+                    let clicked_at = self.status_link_anchor.as_ref().map(|a| a.at);
                     if let (false, Some(uri), Some(pane)) =
                         (busy, link, self.get_active_pane_no_overlay())
                     {
-                        self.open_uri(&pane, uri, OpenUriFallback::WebOnly);
+                        let done: Box<dyn FnOnce(&mut super::TermWindow) + Send + Sync> =
+                            Box::new(move |term_window| {
+                                if let Some(at) = clicked_at {
+                                    expire_anchor(&mut term_window.status_link_anchor, at);
+                                }
+                            });
+                        self.open_uri_then(&pane, uri, OpenUriFallback::WebOnly, Some(done));
                     }
                 }
                 TabBarItem::None | TabBarItem::LeftStatus | TabBarItem::RightStatus => {

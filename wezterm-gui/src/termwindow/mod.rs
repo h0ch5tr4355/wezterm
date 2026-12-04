@@ -2316,10 +2316,7 @@ impl TermWindow {
             Some(pane) => MuxPane(pane.pane_id()),
             None => return,
         };
-        let anchor = self
-            .status_link_anchor
-            .take()
-            .filter(|a| a.is_fresh(std::time::Instant::now()));
+        let anchor = self.status_link_anchor.take();
         match popupmenu::PopupMenuModal::new(self, args.clone(), pane, anchor) {
             Ok(menu) => self.set_modal(Rc::new(menu)),
             Err(err) => log::error!("PopupMenu: {err:#}"),
@@ -3209,8 +3206,20 @@ impl TermWindow {
     /// Emits `open-uri` for `uri` and opens it unless a handler returns
     /// false. Also used for hyperlinks in the left and right status.
     pub fn open_uri(&self, pane: &Arc<dyn Pane>, uri: String, fallback: OpenUriFallback) {
+        self.open_uri_then(pane, uri, fallback, None);
+    }
+
+    /// Like `open_uri`; `done` runs once the handlers are through with it
+    pub fn open_uri_then(
+        &self,
+        pane: &Arc<dyn Pane>,
+        uri: String,
+        fallback: OpenUriFallback,
+        done: Option<Box<dyn FnOnce(&mut TermWindow) + Send + Sync>>,
+    ) {
         {
             let window = GuiWin::new(self);
+            let notify = window.window.clone();
             let pane = MuxPane(pane.pane_id());
 
             async fn open_uri(
@@ -3241,9 +3250,16 @@ impl TermWindow {
                 Ok(())
             }
 
-            promise::spawn::spawn(config::with_lua_config_on_main_thread(move |lua| {
-                open_uri(lua, window, pane, uri, fallback)
-            }))
+            promise::spawn::spawn(async move {
+                let result = config::with_lua_config_on_main_thread(move |lua| {
+                    open_uri(lua, window, pane, uri, fallback)
+                })
+                .await;
+                if let Some(done) = done {
+                    notify.notify(TermWindowNotif::Apply(done));
+                }
+                result
+            })
             .detach();
         }
     }
