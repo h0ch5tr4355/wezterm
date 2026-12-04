@@ -224,6 +224,9 @@ pub struct ConnectCommand {
 
     /// Override the default workspace with the provided name.
     /// The default is "default".
+    /// A gui started with this option shows just that workspace:
+    /// once the workspace has become empty, the gui quits rather
+    /// than switching to another workspace of the domain.
     #[arg(long = "workspace")]
     pub workspace: Option<String>,
     /// Override the position for the initial window launched by this process.
