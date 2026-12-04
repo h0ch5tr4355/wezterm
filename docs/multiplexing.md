@@ -161,6 +161,14 @@ config.unix_domains = {
 }
 ```
 
+{{since('nightly')}}
+
+On Windows, `proxy_command` runs without a console window; a console program
+such as `wsl.exe` would otherwise show one for as long as the connection
+lasts. The command therefore has no console to prompt on: when it is `ssh`,
+use key or agent authentication and make sure that the host key is already
+known.
+
 {{since('20220319-142410-0fcdea07')}}
 
 You may now specify the round-trip latency threshold for enabling predictive
