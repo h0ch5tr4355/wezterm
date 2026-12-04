@@ -228,7 +228,8 @@ pub struct ConnectCommand {
     /// once the workspace has become empty, the gui quits rather
     /// than switching to another workspace of the domain.
     /// It keeps running and switches if quitting would kill panes
-    /// of another workspace, such as those of the local domain.
+    /// of another workspace, such as those of the local domain,
+    /// and then quits once that workspace has become empty.
     #[arg(long = "workspace")]
     pub workspace: Option<String>,
     /// Override the position for the initial window launched by this process.
