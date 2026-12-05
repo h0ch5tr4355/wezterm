@@ -172,6 +172,9 @@ const BAR_CELLS: f32 = 12.;
 const EDGE_GAP: f32 = 6.;
 /// Distance between the menu and the link it belongs to, in pixels
 const LINK_GAP: f32 = 2.;
+/// Room behind the widest row, in cells. A text that ends exactly at the
+/// edge of its box is laid out without its last glyph.
+const TEXT_SLACK: f32 = 0.25;
 
 /// What a mouse event does while the menu is open
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1174,7 +1177,9 @@ impl PopupMenuModal {
             .args
             .min_width
             .map_or(0., |cols| cols as f32 * cell_width);
-        let width = natural_width.max(min_width).min(max_width);
+        let width = (natural_width + TEXT_SLACK * cell_width)
+            .max(min_width)
+            .min(max_width);
         // frame: 2 x (1px border + 1px padding) outside, inner border and padding,
         // item border and padding
         let row_width =
