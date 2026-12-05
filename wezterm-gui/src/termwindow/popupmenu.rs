@@ -172,6 +172,9 @@ const BAR_CELLS: f32 = 12.;
 const EDGE_GAP: f32 = 6.;
 /// Distance between the menu and the link it belongs to, in pixels
 const LINK_GAP: f32 = 2.;
+/// Room behind the widest row, in cells. A text that ends exactly at the
+/// edge of its box is laid out without its last glyph.
+const TEXT_SLACK: f32 = 0.25;
 
 /// What a mouse event does while the menu is open
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,11 +292,18 @@ fn place(
 /// The rows the menu may use, as (first, end), and whether it opens upward.
 /// It hangs underneath its link. A link in a tab bar at the bottom of the
 /// window has no room there, so its menu stands on top of it instead.
-fn room(anchor: Option<&StatusLinkAnchor>, top: f32, bottom_limit: f32) -> (f32, f32, bool) {
+/// A menu without a link belongs to the tab bar in the same way: it hangs
+/// underneath a tab bar at the top and stands on one at the bottom.
+fn room(
+    anchor: Option<&StatusLinkAnchor>,
+    top: f32,
+    bottom_limit: f32,
+    bar_at_bottom: bool,
+) -> (f32, f32, bool) {
     match anchor {
         Some(a) if a.y + a.height > bottom_limit => (top, a.y.min(bottom_limit).max(top), true),
         Some(a) => ((a.y + a.height).max(top), bottom_limit, false),
-        None => (top, bottom_limit, false),
+        None => (top, bottom_limit, bar_at_bottom),
     }
 }
 
@@ -1004,9 +1014,10 @@ impl PopupMenuModal {
         } else {
             0.
         } + border.top.get() as f32;
+        let bar_at_bottom = term_window.show_tab_bar && term_window.config.tab_bar_at_bottom;
         let bottom_limit = window_height
             - border.bottom.get() as f32
-            - if term_window.show_tab_bar && term_window.config.tab_bar_at_bottom {
+            - if bar_at_bottom {
                 term_window.tab_bar_pixel_height().unwrap_or(0.)
             } else {
                 0.
@@ -1019,7 +1030,8 @@ impl PopupMenuModal {
             .map(|(idx, e)| self.entry_height(idx, e, cell_height))
             .collect();
         let frame = 2. * (FRAME_PAD * cell_height + 1.);
-        let (room_top, room_end, upward) = room(self.anchor.as_ref(), top, bottom_limit);
+        let (room_top, room_end, upward) =
+            room(self.anchor.as_ref(), top, bottom_limit, bar_at_bottom);
         let available = (room_end - room_top - EDGE_GAP - frame).max(cell_height);
 
         // When not everything fits, arrows above and below show that the
@@ -1174,7 +1186,9 @@ impl PopupMenuModal {
             .args
             .min_width
             .map_or(0., |cols| cols as f32 * cell_width);
-        let width = natural_width.max(min_width).min(max_width);
+        let width = (natural_width + TEXT_SLACK * cell_width)
+            .max(min_width)
+            .min(max_width);
         // frame: 2 x (1px border + 1px padding) outside, inner border and padding,
         // item border and padding
         let row_width =
@@ -1549,15 +1563,20 @@ mod test {
     #[test]
     fn a_link_in_a_tab_bar_at_the_bottom_opens_its_menu_upward() {
         // Tab bar at the top: the menu hangs underneath the link
-        assert_eq!(room(Some(&anchor(100.)), 30., 1000.), (30., 1000., false));
-        assert_eq!(room(None, 30., 1000.), (30., 1000., false));
+        assert_eq!(
+            room(Some(&anchor(100.)), 30., 1000., false),
+            (30., 1000., false)
+        );
+        assert_eq!(room(None, 30., 1000., false), (30., 1000., false));
         // Tab bar at the bottom: no room underneath, so it stands on the link
         let low = StatusLinkAnchor {
             y: 970.,
             ..anchor(100.)
         };
-        assert_eq!(room(Some(&low), 0., 970.), (0., 970., true));
+        assert_eq!(room(Some(&low), 0., 970., true), (0., 970., true));
         assert_eq!(stand_on(970., 200., 0.), 970. - LINK_GAP - 200.);
+        // Without a link, the menu stands on the tab bar
+        assert_eq!(room(None, 0., 970., true), (0., 970., true));
         // Taller than its room: it stays inside the window
         assert_eq!(stand_on(100., 200., 0.), 0.);
     }

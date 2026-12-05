@@ -14,7 +14,8 @@ part of the status bar shows it (see
 the menu opens underneath that part, like a menu of the macOS menu bar;
 with [tab_bar_at_bottom](../config/tab_bar_at_bottom.md) it opens above
 that part instead.
-Otherwise it opens underneath the tab bar at the right edge of the window.
+Otherwise it opens at the right edge of the window, underneath the tab bar
+or, with `tab_bar_at_bottom`, above it.
 
 The menu is used with the mouse (pointing highlights an item, a click
 chooses it, a click elsewhere closes the menu, the wheel scrolls a long
